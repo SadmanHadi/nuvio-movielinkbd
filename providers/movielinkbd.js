@@ -164,8 +164,8 @@ function extractCardTag(cardTitle) {
   return tags.join(' ');
 }
 
-function episodeToStreams(ep, cfg, cardTitle, origin) {
-  if (!ep) return [];
+function episodeToStreams(ep, cfg, cardTitle) {
+  if (!ep || !ep.mp4) return [];
   var parts = [];
   if (cfg && cfg.langs) parts.push(String(cfg.langs).trim());
   var cardTag = extractCardTag(cardTitle);
@@ -174,31 +174,15 @@ function episodeToStreams(ep, cfg, cardTitle, origin) {
   }
   if (ep.label && ep.label !== 'Movie') parts.push(String(ep.label).trim());
   var meta = parts.join(' \u2022 ');
-  var streams = [];
+  var mp4Url = ep.mp4 + (ep.mp4.indexOf('?') === -1 ? '?file=video.mp4' : '&file=video.mp4');
 
-  if (ep.mp4) {
-    streams.push({
-      name: 'MovieLinkBD',
-      title: meta ? 'Direct MP4 \u2022 ' + meta : 'Direct MP4',
-      url: ep.mp4,
-      quality: 'HD',
-      provider: 'movielinkbd'
-    });
-  }
-  if (ep.master) {
-    streams.push({
-      name: 'MovieLinkBD HLS',
-      title: meta ? 'HLS (Multi-Audio/Subs) \u2022 ' + meta : 'HLS (Multi-Audio/Subs)',
-      url: ep.master,
-      quality: '1080p',
-      headers: {
-        Referer: origin + '/',
-        Origin: origin
-      },
-      provider: 'movielinkbd'
-    });
-  }
-  return streams;
+  return [{
+    name: 'MovieLinkBD',
+    title: meta ? 'Direct MP4 \u2022 ' + meta : 'Direct MP4',
+    url: mp4Url,
+    quality: '1080p',
+    provider: 'movielinkbd'
+  }];
 }
 
 function isValidSearchHtml(html) {
@@ -277,16 +261,14 @@ function getStreams(tmdbId, mediaType, season, episode) {
       })).then(function (lists) {
         var flat = [].concat.apply([], lists);
         var seen = {};
-        var mp4s = [];
-        var hls = [];
+        var out = [];
         for (var i = 0; i < flat.length; i++) {
           var st = flat[i];
           if (!st || !st.url || seen[st.url]) continue;
           seen[st.url] = true;
-          if (st.headers) hls.push(st);
-          else mp4s.push(st);
+          out.push(st);
         }
-        return mp4s.concat(hls);
+        return out;
       });
     })
     .catch(function () { return []; });

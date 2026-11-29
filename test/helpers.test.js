@@ -98,25 +98,25 @@ test('findEpisode matches movie, tv exact, tv range, and label fallback without 
   assert.strictEqual(findEpisode(tvCfg, 'tv', 1, 2), null);
 });
 
-test('episodeToStreams emits Direct MP4 first without headers and HLS second with Referer/Origin', () => {
+test('episodeToStreams emits Direct MP4 with .mp4 hint and drops disguised HLS', () => {
   const ep = {
     label: 'Movie',
-    mp4: 'https://fsl-cdn.example/video.mp4',
-    master: 'https://mlbd-hls.example/master.m3u8',
+    mp4: 'https://fsl-cdn.example/p/abc',
+    master: 'https://mlbd-hls.example/m/xyz',
   };
   const cfg = { langs: 'Dual [Hindi–English]' };
   const streams = episodeToStreams(ep, cfg, 'Spider-Man: No Way Home (2021) Bangla Dubbed [HQ]', 'https://movielinkbd.tv');
-  assert.strictEqual(streams.length, 2);
-  assert.strictEqual(streams[0].url, ep.mp4);
+  assert.strictEqual(streams.length, 1);
+  assert.strictEqual(streams[0].url, 'https://fsl-cdn.example/p/abc?file=video.mp4');
+  assert.strictEqual(streams[0].quality, '1080p');
   assert.strictEqual(streams[0].provider, 'movielinkbd');
   assert.strictEqual(streams[0].headers, undefined);
   assert.ok(streams[0].title.includes('Direct MP4'));
   assert.ok(streams[0].title.includes('Dual [Hindi–English]'));
   assert.ok(streams[0].title.includes('Bangla Dubbed [HQ]'));
-  assert.strictEqual(streams[1].url, ep.master);
-  assert.strictEqual(streams[1].provider, 'movielinkbd');
-  assert.deepStrictEqual(streams[1].headers, { Referer: 'https://movielinkbd.tv/', Origin: 'https://movielinkbd.tv' });
-  assert.ok(streams[1].title.includes('HLS'));
+
+  const withQuery = episodeToStreams({ mp4: 'https://fsl-cdn.example/p/abc?tok=1' }, cfg, 'Test', 'https://movielinkbd.tv');
+  assert.strictEqual(withQuery[0].url, 'https://fsl-cdn.example/p/abc?tok=1&file=video.mp4');
 });
 
 test('getStreams falls back across mirrors when primary fails', async () => {
@@ -150,7 +150,7 @@ test('getStreams falls back across mirrors when primary fails', async () => {
   try {
     const res = await getStreams('27205', 'movie');
     assert.strictEqual(res.length, 1);
-    assert.strictEqual(res[0].url, 'https://cdn/inc.mp4');
+    assert.strictEqual(res[0].url, 'https://cdn/inc.mp4?file=video.mp4');
     assert.ok(calls.some((u) => u.startsWith('https://movielinkbd.tv/search')));
     assert.ok(calls.some((u) => u.startsWith('https://movielinkbd.one/search')));
   } finally {
@@ -196,7 +196,7 @@ test('getStreams falls back to Latin original_title when English title yields 0 
   try {
     const res = await getStreams('999', 'movie');
     assert.strictEqual(res.length, 1);
-    assert.strictEqual(res[0].url, 'https://cdn/orig.mp4');
+    assert.strictEqual(res[0].url, 'https://cdn/orig.mp4?file=video.mp4');
     assert.strictEqual(queries.length, 2);
   } finally {
     global.fetch = origFetch;
