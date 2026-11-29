@@ -137,20 +137,29 @@ test('b64Decode & decodeDl round-trip LCG XOR path', () => {
   assert.strictEqual(decodeDl(enc, 'deadbeef', 7), '/file/test_path_123');
 });
 
-test('extractDownloadLinks parses movie qualities sorted desc and filters TV episodes cleanly', () => {
+test('extractDownloadLinks parses all movie qualities (4K/2K/1080p/720p/HEVC/480p) sorted desc and filters TV episodes cleanly', () => {
   const dl480 = encodeDlForTest('/file/m480', '1a2b', 3);
+  const dl720h = encodeDlForTest('/file/m720h', '1a2b', 3);
   const dl720 = encodeDlForTest('/file/m720', '1a2b', 3);
   const dl1080 = encodeDlForTest('/file/m1080', '1a2b', 3);
+  const dl2k = encodeDlForTest('/file/m2k', '1a2b', 3);
+  const dl4k = encodeDlForTest('/file/m4k', '1a2b', 3);
   const movieHtml = `
-    <a href="#" data-dl="${dl480}" data-ds="1a2b" data-dr="3">Download [480p • 493 MB]</a>
-    <a href="#" data-dl="${dl720}" data-ds="1a2b" data-dr="3">Download [720p • 1.4 GB]</a>
-    <a href="#" data-dl="${dl1080}" data-ds="1a2b" data-dr="3">Download [1080p • 3.2 GB]</a>
+    <a href="#" data-dl="${dl480}" data-ds="1a2b" data-dr="3">Download [480p • 628 MB]</a>
+    <a href="#" data-dl="${dl720h}" data-ds="1a2b" data-dr="3">Download [720p HEVC • 1.1 GB]</a>
+    <a href="#" data-dl="${dl720}" data-ds="1a2b" data-dr="3">Download [720p • 2.6 GB]</a>
+    <a href="#" data-dl="${dl1080}" data-ds="1a2b" data-dr="3">Download [1080p • 5.4 GB]</a>
+    <a href="#" data-dl="${dl2k}" data-ds="1a2b" data-dr="3">Download [2K • 8.5 GB]</a>
+    <a href="#" data-dl="${dl4k}" data-ds="1a2b" data-dr="3">Download [4K-HD • 22.4 GB]</a>
   `;
   const mLinks = extractDownloadLinks(movieHtml, 'movie');
   assert.deepStrictEqual(mLinks, [
-    { path: '/file/m1080', quality: '1080p', size: '3.2 GB' },
-    { path: '/file/m720', quality: '720p', size: '1.4 GB' },
-    { path: '/file/m480', quality: '480p', size: '493 MB' },
+    { path: '/file/m4k', quality: '2160p', size: '22.4 GB', tag: '4K' },
+    { path: '/file/m2k', quality: '1440p', size: '8.5 GB', tag: '2K' },
+    { path: '/file/m1080', quality: '1080p', size: '5.4 GB', tag: '' },
+    { path: '/file/m720h', quality: '720p', size: '1.1 GB', tag: 'HEVC' },
+    { path: '/file/m720', quality: '720p', size: '2.6 GB', tag: '' },
+    { path: '/file/m480', quality: '480p', size: '628 MB', tag: '' },
   ]);
 
   const dlPack = encodeDlForTest('/file/pack', '1111', 2);
@@ -169,8 +178,8 @@ test('extractDownloadLinks parses movie qualities sorted desc and filters TV epi
   `;
   const tvLinks = extractDownloadLinks(seriesHtml, 'tv', 1, 2);
   assert.deepStrictEqual(tvLinks, [
-    { path: '/file/e2b', quality: '1080p', size: '900 MB' },
-    { path: '/file/e2a', quality: '480p', size: '167 MB' },
+    { path: '/file/e2b', quality: '1080p', size: '900 MB', tag: '' },
+    { path: '/file/e2a', quality: '480p', size: '167 MB', tag: '' },
   ]);
 });
 

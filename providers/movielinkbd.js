@@ -217,7 +217,7 @@ function filterCards(cards, type, title, season, year) {
 }
 
 var B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-var Q_RANK = { '2160p': 4, '1080p': 3, '720p': 2, '480p': 1, HD: 0 };
+var Q_RANK = { '2160p': 6, '1440p': 5, '1080p': 4, '720p': 3, '480p': 2, '360p': 1, HD: 0 };
 
 function b64Decode(str) {
   var clean = String(str || '').replace(/-/g, '+').replace(/_/g, '/').replace(/[^A-Za-z0-9+/]/g, '');
@@ -258,10 +258,25 @@ function decodeDl(b, s, r) {
 
 function parseDlMeta(attrs, text) {
   var combined = (text || '') + ' ' + (attrs || '');
-  var qm = combined.match(/\b(2160p|1080p|720p|480p)\b/i);
-  var quality = qm ? qm[1].toLowerCase() : (/Best Quality/i.test(combined) ? '1080p' : 'HD');
+  var quality = 'HD';
+  if (/\b(2160p|4k|uhd)\b/i.test(combined)) quality = '2160p';
+  else if (/\b(1440p|2k|qhd)\b/i.test(combined)) quality = '1440p';
+  else if (/\b1080p\b/i.test(combined) || /Best Quality/i.test(combined)) quality = '1080p';
+  else if (/\b720p\b/i.test(combined)) quality = '720p';
+  else if (/\b480p\b/i.test(combined)) quality = '480p';
+  else if (/\b360p\b/i.test(combined)) quality = '360p';
+
   var sm = String(text || '').match(/(\d+(?:\.\d+)?\s*(?:GB|MB))/i);
-  return { quality: quality, size: sm ? sm[1].replace(/\s+/g, ' ').trim() : '' };
+  var tags = [];
+  if (quality === '2160p' && /\b4k\b/i.test(text || '')) tags.push('4K');
+  else if (quality === '1440p' && /\b2k\b/i.test(text || '')) tags.push('2K');
+  if (/\bHEVC\b/i.test(text || '')) tags.push('HEVC');
+  if (/\bHDR\b/i.test(text || '')) tags.push('HDR');
+  return {
+    quality: quality,
+    size: sm ? sm[1].replace(/\s+/g, ' ').trim() : '',
+    tag: tags.join(' ')
+  };
 }
 
 function findPrecedingEpisodeRange(html, pos) {
@@ -308,12 +323,12 @@ function extractDownloadLinks(html, type, season, episode) {
     seen[path] = true;
     var text = m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
     var meta = parseDlMeta(attrs, text);
-    out.push({ path: path, quality: meta.quality, size: meta.size });
+    out.push({ path: path, quality: meta.quality, size: meta.size, tag: meta.tag });
   }
   out.sort(function (a, b) {
     return (Q_RANK[b.quality] || 0) - (Q_RANK[a.quality] || 0);
   });
-  return out.slice(0, 3);
+  return out.slice(0, 12);
 }
 
 function extractDirectUrl(html) {
@@ -347,7 +362,7 @@ function resolveFileLink(origin, dlItem, pageUrl, cardTag) {
         if (!direct) return null;
         return {
           name: 'MovieLinkBD',
-          title: [dlItem.quality, dlItem.size, direct.hostTag, cardTag].filter(Boolean).join(' \u2022 '),
+          title: [dlItem.quality, dlItem.tag, dlItem.size, direct.hostTag, cardTag].filter(Boolean).join(' \u2022 '),
           url: direct.url,
           quality: dlItem.quality,
           size: dlItem.size,

@@ -3,6 +3,7 @@ const { getStreams } = require('../providers/movielinkbd.js');
 
 const cases = [
   { label: 'Inception', args: ['27205', 'movie'] },
+  { label: 'Avatar: Fire and Ash', args: ['83533', 'movie'] },
   { label: 'Up', args: ['14160', 'movie'] },
   { label: 'Spider-Man: No Way Home', args: ['634649', 'movie'] },
   { label: 'Breaking Bad S01E02', args: ['1396', 'tv', 1, 2] },
@@ -23,6 +24,10 @@ const cases = [
       assert.ok(res.length >= 2, `Expected multiple qualities for Inception, got ${res.length}`);
       assert.ok(res.some((s) => s.url.includes('r2.cloudflarestorage.com')), 'Expected R2 stream for Inception');
       inceptionUrl = res[0].url;
+    }
+    if (c.label === 'Avatar: Fire and Ash') {
+      assert.ok(res.length >= 4, `Expected >= 4 streams for Avatar 3, got ${res.length}`);
+      assert.ok(res.some((s) => s.quality === '2160p'), 'Expected 2160p (4K) stream for Avatar 3');
     }
     if (c.label === 'Breaking Bad S01E02') {
       bbUrl = res[0].url;
