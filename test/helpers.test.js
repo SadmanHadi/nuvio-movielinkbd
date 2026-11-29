@@ -14,6 +14,7 @@ const {
   decodeDl,
   extractDownloadLinks,
   extractDirectUrl,
+  extractFileTags,
   getStreams,
 } = require('../providers/movielinkbd.js');
 
@@ -195,6 +196,22 @@ test('extractDirectUrl extracts R2 with &amp; unescaped, falls back to FSL /d/, 
   assert.strictEqual(extractDirectUrl('<a href="https://example.com/ad">ad</a>'), null);
 });
 
+test('extractFileTags extracts audio and subtitle tags from /file/ page title', () => {
+  assert.strictEqual(
+    extractFileTags('<title>MovieLinkBD.com - Inception.2010.1080p.Dual[Hindi-English].AAC.BluRay.h264.ESub.mkv</title>'),
+    'Dual [Hindi-English] \u2022 ESub'
+  );
+  assert.strictEqual(
+    extractFileTags('<title>MovieLinkBD.com - Drishyam.The.Conclusion.2026.1080p.Hindi.AAC.WEB-DL.h264.ESub.mkv</title>'),
+    'Hindi \u2022 ESub'
+  );
+  assert.strictEqual(
+    extractFileTags('<title>MovieLinkBD.com - Show.S01E01.720p.Multi[Hindi-Korean-English].MSubs.mkv</title>'),
+    'Multi [Hindi-Korean-English] \u2022 MSubs'
+  );
+  assert.strictEqual(extractFileTags('<div>no title</div>'), '');
+});
+
 test('getStreams extracts R2 via data-dl with mlbd_gk cookie on mirror fallback, and falls back to /p/ mp4 when no data-dl', async () => {
   const origFetch = global.fetch;
   const calls = [];
@@ -222,7 +239,7 @@ test('getStreams extracts R2 via data-dl with mlbd_gk cookie on mirror fallback,
     if (url === 'https://movielinkbd.one/file/step1') {
       return {
         ok: true,
-        text: async () => '<script>var K="secretkey";</script><a href="/file/step2_oc">One Click Download</a>',
+        text: async () => '<title>MovieLinkBD.com - Inception.2010.1080p.Dual[Hindi-English].AAC.BluRay.h264.ESub.mkv</title><script>var K="secretkey";</script><a href="/file/step2_oc">One Click Download</a>',
       };
     }
     if (url === 'https://movielinkbd.one/file/step2_oc') {
@@ -240,6 +257,8 @@ test('getStreams extracts R2 via data-dl with mlbd_gk cookie on mirror fallback,
     assert.strictEqual(res[0].url, 'https://acct.r2.cloudflarestorage.com/mlbd/main?X-Amz-Signature=sig1&X-Amz-Expires=172800');
     assert.strictEqual(res[0].quality, '1080p');
     assert.strictEqual(res[0].size, '3.2 GB');
+    assert.ok(res[0].title.includes('Dual [Hindi-English]'));
+    assert.ok(res[0].title.includes('ESub'));
     assert.ok(calls.some((c) => c.url.startsWith('https://movielinkbd.tv/search')));
     assert.ok(calls.some((c) => c.url.startsWith('https://movielinkbd.one/search')));
   } finally {

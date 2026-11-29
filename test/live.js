@@ -23,6 +23,7 @@ const cases = [
     if (c.label === 'Inception') {
       assert.ok(res.length >= 2, `Expected multiple qualities for Inception, got ${res.length}`);
       assert.ok(res.some((s) => s.url.includes('r2.cloudflarestorage.com')), 'Expected R2 stream for Inception');
+      assert.ok(/(Dual|Hindi)/i.test(res[0].title) && /ESub/i.test(res[0].title), `Expected audio + ESub tags in Inception title: ${res[0].title}`);
       inceptionUrl = res[0].url;
     }
     if (c.label === 'Avatar: Fire and Ash') {

@@ -340,10 +340,29 @@ function extractDirectUrl(html) {
   return null;
 }
 
+function extractFileTags(fhtml) {
+  var tm = String(fhtml || '').match(/<title[^>]*>([^<]+)<\/title>/i);
+  if (!tm) return '';
+  var t = decodeEntities(tm[1]);
+  var tags = [];
+  var dm = t.match(/(Dual|Multi)\s*\[([^\]]+)\]/i);
+  if (dm) {
+    tags.push(dm[1] + ' [' + dm[2] + ']');
+  } else {
+    var lm = t.match(/\b(Dual\s*Audio|Multi\s*Audio|Bangla\s*Dubbed|Hindi\s*Dubbed|Hindi|English|Bangla|Korean|Japanese|Tamil|Telugu|Indonesian)\b/i);
+    if (lm) tags.push(lm[1].replace(/\s+/g, ' ').trim());
+  }
+  var sm = t.match(/\b(ESub|MSubs?|Subbed)\b/i);
+  if (sm) tags.push(sm[1]);
+  return tags.join(' \u2022 ');
+}
+
 function resolveFileLink(origin, dlItem, pageUrl, cardTag) {
   var fileUrl = origin + dlItem.path;
   return fetchText(fileUrl, pageUrl)
     .then(function (fhtml) {
+      var fileTags = extractFileTags(fhtml);
+      var cardTagIfNew = cardTag && fileTags.toLowerCase().indexOf(cardTag.toLowerCase()) === -1 ? cardTag : '';
       var km = fhtml.match(/var\s+K\s*=\s*"([^"]+)"/);
       var cookie = km ? 'mlbd_gk=' + km[1] : '';
       var re = /<a[^>]+href="(\/file\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
@@ -362,7 +381,7 @@ function resolveFileLink(origin, dlItem, pageUrl, cardTag) {
         if (!direct) return null;
         return {
           name: 'MovieLinkBD',
-          title: [dlItem.quality, dlItem.tag, dlItem.size, direct.hostTag, cardTag].filter(Boolean).join(' \u2022 '),
+          title: [dlItem.quality, dlItem.tag, dlItem.size, fileTags, cardTagIfNew, direct.hostTag].filter(Boolean).join(' \u2022 '),
           url: direct.url,
           quality: dlItem.quality,
           size: dlItem.size,
@@ -467,6 +486,7 @@ if (typeof module !== 'undefined' && module.exports) {
     decodeDl: decodeDl,
     extractDownloadLinks: extractDownloadLinks,
     extractDirectUrl: extractDirectUrl,
+    extractFileTags: extractFileTags,
     getStreams: getStreams
   };
 } else {
