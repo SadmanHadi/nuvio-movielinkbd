@@ -38,9 +38,10 @@ function withTimeout(p) {
   );
 }
 
-function fetchText(url, referer) {
+function fetchText(url, referer, cookie) {
   var headers = { 'User-Agent': UA };
   if (referer) headers.Referer = referer;
+  if (cookie) headers.Cookie = cookie;
   return withTimeout(fetch(url, { headers: headers })).then(function (r) {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return r.text();
@@ -215,19 +216,178 @@ function filterCards(cards, type, title, season, year) {
   });
 }
 
+var B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+var Q_RANK = { '2160p': 4, '1080p': 3, '720p': 2, '480p': 1, HD: 0 };
+
+function b64Decode(str) {
+  var clean = String(str || '').replace(/-/g, '+').replace(/_/g, '/').replace(/[^A-Za-z0-9+/]/g, '');
+  var out = '';
+  for (var i = 0; i < clean.length; i += 4) {
+    var e1 = B64_CHARS.indexOf(clean.charAt(i));
+    var e2 = i + 1 < clean.length ? B64_CHARS.indexOf(clean.charAt(i + 1)) : -1;
+    var e3 = i + 2 < clean.length ? B64_CHARS.indexOf(clean.charAt(i + 2)) : -1;
+    var e4 = i + 3 < clean.length ? B64_CHARS.indexOf(clean.charAt(i + 3)) : -1;
+    if (e1 < 0 || e2 < 0) break;
+    var n = (e1 << 18) | (e2 << 12) | ((e3 < 0 ? 0 : e3) << 6) | (e4 < 0 ? 0 : e4);
+    out += String.fromCharCode((n >> 16) & 255);
+    if (e3 >= 0) out += String.fromCharCode((n >> 8) & 255);
+    if (e4 >= 0) out += String.fromCharCode(n & 255);
+  }
+  return out;
+}
+
+function decodeDl(b, s, r) {
+  try {
+    var x = parseInt(s || '0', 16) >>> 0;
+    var rounds = parseInt(r || '0', 10) || 0;
+    var i;
+    for (i = 0; i < rounds; i++) {
+      x = (Math.imul(x, 1103515245) + 12345) >>> 0;
+    }
+    var raw = b64Decode(b);
+    var out = '';
+    for (i = 0; i < raw.length; i++) {
+      x = (Math.imul(x, 1103515245) + 12345) >>> 0;
+      out += String.fromCharCode(raw.charCodeAt(i) ^ ((x >>> 16) & 255));
+    }
+    return out;
+  } catch (e) {
+    return '';
+  }
+}
+
+function parseDlMeta(attrs, text) {
+  var combined = (text || '') + ' ' + (attrs || '');
+  var qm = combined.match(/\b(2160p|1080p|720p|480p)\b/i);
+  var quality = qm ? qm[1].toLowerCase() : (/Best Quality/i.test(combined) ? '1080p' : 'HD');
+  var sm = String(text || '').match(/(\d+(?:\.\d+)?\s*(?:GB|MB))/i);
+  return { quality: quality, size: sm ? sm[1].replace(/\s+/g, ' ').trim() : '' };
+}
+
+function findPrecedingEpisodeRange(html, pos) {
+  var slice = html.slice(Math.max(0, pos - 2500), pos);
+  var re = /<[^>]*data-episode-number="(\d+)"[^>]*>/gi;
+  var last = null;
+  var m;
+  while ((m = re.exec(slice)) !== null) last = m;
+  if (!last) return null;
+  var tag = last[0];
+  var epNum = parseInt(last[1], 10);
+  var rs = tag.match(/data-range-start="(\d+)"/i);
+  var rEnd = tag.match(/data-range-end="(\d+)"/i);
+  return {
+    start: rs ? parseInt(rs[1], 10) : epNum,
+    end: rEnd ? parseInt(rEnd[1], 10) : epNum
+  };
+}
+
+function extractDownloadLinks(html, type, season, episode) {
+  var src = String(html || '');
+  var re = /<a\b([^>]*data-dl="[^"]+"[^>]*)>([\s\S]*?)<\/a>/gi;
+  var out = [];
+  var seen = {};
+  var s = Number(season);
+  var e = Number(episode);
+  var epRe = new RegExp('S0*' + s + 'E0*' + e + '(?!\\d)', 'i');
+  var m;
+  while ((m = re.exec(src)) !== null) {
+    var attrs = m[1];
+    var dl = (attrs.match(/data-dl="([^"]+)"/i) || [])[1];
+    var ds = (attrs.match(/data-ds="([^"]*)"/i) || [])[1] || '';
+    var dr = (attrs.match(/data-dr="([^"]*)"/i) || [])[1] || '0';
+    var path = decodeDl(dl, ds, dr);
+    if (!path || path.indexOf('/file/') !== 0 || seen[path]) continue;
+
+    if (type !== 'movie') {
+      var matchedByAttr = epRe.test(attrs);
+      var range = findPrecedingEpisodeRange(src, m.index);
+      var matchedByRange = !!range && e >= range.start && e <= range.end;
+      if (!matchedByAttr && !matchedByRange) continue;
+    }
+
+    seen[path] = true;
+    var text = m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    var meta = parseDlMeta(attrs, text);
+    out.push({ path: path, quality: meta.quality, size: meta.size });
+  }
+  out.sort(function (a, b) {
+    return (Q_RANK[b.quality] || 0) - (Q_RANK[a.quality] || 0);
+  });
+  return out.slice(0, 3);
+}
+
+function extractDirectUrl(html) {
+  var src = String(html || '');
+  var r2 = src.match(/https:\/\/[^"'<\s]+r2\.cloudflarestorage\.com[^"'<\s]+/i);
+  if (r2) return { url: r2[0].replace(/&amp;/g, '&'), hostTag: 'R2' };
+  var fsl = src.match(/https:\/\/fsl-cdn\.[^"'<\s]+\/d\/[^"'<\s]+/i);
+  if (fsl) return { url: fsl[0].replace(/&amp;/g, '&'), hostTag: 'FSL' };
+  return null;
+}
+
+function resolveFileLink(origin, dlItem, pageUrl, cardTag) {
+  var fileUrl = origin + dlItem.path;
+  return fetchText(fileUrl, pageUrl)
+    .then(function (fhtml) {
+      var km = fhtml.match(/var\s+K\s*=\s*"([^"]+)"/);
+      var cookie = km ? 'mlbd_gk=' + km[1] : '';
+      var re = /<a[^>]+href="(\/file\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+      var oneClick = null;
+      var fslBtn = null;
+      var m;
+      while ((m = re.exec(fhtml)) !== null) {
+        var label = m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!oneClick && /One Click/i.test(label)) oneClick = m[1];
+        else if (!fslBtn && /\bFSL\b/i.test(label)) fslBtn = m[1];
+      }
+      var btnPath = oneClick || fslBtn;
+      if (!btnPath) return null;
+      return fetchText(origin + btnPath, fileUrl, cookie).then(function (bhtml) {
+        var direct = extractDirectUrl(bhtml);
+        if (!direct) return null;
+        return {
+          name: 'MovieLinkBD',
+          title: [dlItem.quality, dlItem.size, direct.hostTag, cardTag].filter(Boolean).join(' \u2022 '),
+          url: direct.url,
+          quality: dlItem.quality,
+          size: dlItem.size,
+          _hostRank: direct.hostTag === 'R2' ? 1 : 0,
+          provider: 'movielinkbd'
+        };
+      });
+    })
+    .catch(function () { return null; });
+}
+
 function fetchCardStreams(origin, card, type, season, episode) {
   var pageUrl = origin + card.href;
+  var cardTag = extractCardTag(card.title);
   return fetchText(pageUrl, origin + '/')
     .then(function (html) {
-      var playerPath = extractPlayerPath(html);
-      if (!playerPath) return [];
-      return fetchText(origin + playerPath, pageUrl)
-        .then(function (pHtml) {
-          var cfg = parsePlayerConfig(pHtml);
-          if (!cfg || cfg.notready) return [];
-          var ep = findEpisode(cfg, type, season, episode);
-          return episodeToStreams(ep, cfg, card.title, origin);
-        });
+      var dlLinks = extractDownloadLinks(html, type, season, episode);
+      return Promise.all(dlLinks.map(function (dl) {
+        return resolveFileLink(origin, dl, pageUrl, cardTag);
+      })).then(function (resolved) {
+        var directStreams = resolved.filter(Boolean);
+        if (directStreams.length) {
+          directStreams.sort(function (a, b) {
+            var qd = (Q_RANK[b.quality] || 0) - (Q_RANK[a.quality] || 0);
+            return qd !== 0 ? qd : (b._hostRank - a._hostRank);
+          });
+          return directStreams.map(function (s) {
+            return { name: s.name, title: s.title, url: s.url, quality: s.quality, size: s.size, provider: s.provider };
+          });
+        }
+        var playerPath = extractPlayerPath(html);
+        if (!playerPath) return [];
+        return fetchText(origin + playerPath, pageUrl)
+          .then(function (pHtml) {
+            var cfg = parsePlayerConfig(pHtml);
+            if (!cfg || cfg.notready) return [];
+            var ep = findEpisode(cfg, type, season, episode);
+            return episodeToStreams(ep, cfg, card.title);
+          });
+      });
     })
     .catch(function () { return []; });
 }
@@ -268,6 +428,9 @@ function getStreams(tmdbId, mediaType, season, episode) {
           seen[st.url] = true;
           out.push(st);
         }
+        out.sort(function (a, b) {
+          return (Q_RANK[b.quality] || 0) - (Q_RANK[a.quality] || 0);
+        });
         return out;
       });
     })
@@ -285,6 +448,10 @@ if (typeof module !== 'undefined' && module.exports) {
     parsePlayerConfig: parsePlayerConfig,
     findEpisode: findEpisode,
     episodeToStreams: episodeToStreams,
+    b64Decode: b64Decode,
+    decodeDl: decodeDl,
+    extractDownloadLinks: extractDownloadLinks,
+    extractDirectUrl: extractDirectUrl,
     getStreams: getStreams
   };
 } else {

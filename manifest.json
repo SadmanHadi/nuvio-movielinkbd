@@ -1,17 +1,17 @@
 {
   "name": "MovieLinkBD",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "scrapers": [
     {
       "id": "movielinkbd",
       "name": "MovieLinkBD",
-      "description": "Direct MP4 streams from MovieLinkBD (movies and TV series).",
-      "version": "1.0.1",
+      "description": "Direct MKV/MP4 streams (1080p/720p/480p) from MovieLinkBD (movies and TV series).",
+      "version": "1.1.0",
       "author": "Sharif",
       "supportedTypes": ["movie", "tv"],
       "filename": "providers/movielinkbd.js",
       "enabled": true,
-      "formats": ["mp4"],
+      "formats": ["mkv", "mp4"],
       "contentLanguage": ["en", "hi", "bn", "ko"]
     }
   ]

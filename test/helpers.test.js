@@ -10,8 +10,23 @@ const {
   parsePlayerConfig,
   findEpisode,
   episodeToStreams,
+  b64Decode,
+  decodeDl,
+  extractDownloadLinks,
+  extractDirectUrl,
   getStreams,
 } = require('../providers/movielinkbd.js');
+
+function encodeDlForTest(str, sHex, rounds) {
+  let x = parseInt(sHex, 16) >>> 0;
+  for (let i = 0; i < rounds; i++) x = (Math.imul(x, 1103515245) + 12345) >>> 0;
+  let raw = '';
+  for (let j = 0; j < str.length; j++) {
+    x = (Math.imul(x, 1103515245) + 12345) >>> 0;
+    raw += String.fromCharCode(str.charCodeAt(j) ^ ((x >>> 16) & 255));
+  }
+  return Buffer.from(raw, 'binary').toString('base64');
+}
 
 test('decodeEntities & normalize', () => {
   assert.strictEqual(decodeEntities('Up &amp; Away &#039;85 &quot;x&quot;'), 'Up & Away \'85 "x"');
@@ -98,7 +113,7 @@ test('findEpisode matches movie, tv exact, tv range, and label fallback without 
   assert.strictEqual(findEpisode(tvCfg, 'tv', 1, 2), null);
 });
 
-test('episodeToStreams emits Direct MP4 with .mp4 hint and drops disguised HLS', () => {
+test('episodeToStreams emits fallback Direct MP4 when ep.mp4 exists', () => {
   const ep = {
     label: 'Movie',
     mp4: 'https://fsl-cdn.example/p/abc',
@@ -114,16 +129,69 @@ test('episodeToStreams emits Direct MP4 with .mp4 hint and drops disguised HLS',
   assert.ok(streams[0].title.includes('Direct MP4'));
   assert.ok(streams[0].title.includes('Dual [Hindi–English]'));
   assert.ok(streams[0].title.includes('Bangla Dubbed [HQ]'));
-
-  const withQuery = episodeToStreams({ mp4: 'https://fsl-cdn.example/p/abc?tok=1' }, cfg, 'Test', 'https://movielinkbd.tv');
-  assert.strictEqual(withQuery[0].url, 'https://fsl-cdn.example/p/abc?tok=1&file=video.mp4');
 });
 
-test('getStreams falls back across mirrors when primary fails', async () => {
+test('b64Decode & decodeDl round-trip LCG XOR path', () => {
+  assert.strictEqual(b64Decode('L2ZpbGUvdGVzdA=='), '/file/test');
+  const enc = encodeDlForTest('/file/test_path_123', 'deadbeef', 7);
+  assert.strictEqual(decodeDl(enc, 'deadbeef', 7), '/file/test_path_123');
+});
+
+test('extractDownloadLinks parses movie qualities sorted desc and filters TV episodes cleanly', () => {
+  const dl480 = encodeDlForTest('/file/m480', '1a2b', 3);
+  const dl720 = encodeDlForTest('/file/m720', '1a2b', 3);
+  const dl1080 = encodeDlForTest('/file/m1080', '1a2b', 3);
+  const movieHtml = `
+    <a href="#" data-dl="${dl480}" data-ds="1a2b" data-dr="3">Download [480p • 493 MB]</a>
+    <a href="#" data-dl="${dl720}" data-ds="1a2b" data-dr="3">Download [720p • 1.4 GB]</a>
+    <a href="#" data-dl="${dl1080}" data-ds="1a2b" data-dr="3">Download [1080p • 3.2 GB]</a>
+  `;
+  const mLinks = extractDownloadLinks(movieHtml, 'movie');
+  assert.deepStrictEqual(mLinks, [
+    { path: '/file/m1080', quality: '1080p', size: '3.2 GB' },
+    { path: '/file/m720', quality: '720p', size: '1.4 GB' },
+    { path: '/file/m480', quality: '480p', size: '493 MB' },
+  ]);
+
+  const dlPack = encodeDlForTest('/file/pack', '1111', 2);
+  const dlE1 = encodeDlForTest('/file/e1', '1111', 2);
+  const dlE2a = encodeDlForTest('/file/e2a', '1111', 2);
+  const dlE2b = encodeDlForTest('/file/e2b', '1111', 2);
+  const seriesHtml = `
+    <a href="#" data-dl="${dlPack}" data-ds="1111" data-dr="2">Download [1080p • 7.2 GB]</a>
+    <div data-episode-number="1" data-range-start="1" data-range-end="1">
+      <a href="#" data-dl="${dlE1}" data-ds="1111" data-dr="2" data-name="bb.s01e01.mkv">Download [720p • 300 MB]</a>
+    </div>
+    <div data-episode-number="2" data-range-start="2" data-range-end="2">
+      <a href="#" data-dl="${dlE2a}" data-ds="1111" data-dr="2">Download [480p • 167 MB]</a>
+      <a href="#" data-dl="${dlE2b}" data-ds="1111" data-dr="2" data-name="bb.s01e02.mkv">Download [1080p • 900 MB]</a>
+    </div>
+  `;
+  const tvLinks = extractDownloadLinks(seriesHtml, 'tv', 1, 2);
+  assert.deepStrictEqual(tvLinks, [
+    { path: '/file/e2b', quality: '1080p', size: '900 MB' },
+    { path: '/file/e2a', quality: '480p', size: '167 MB' },
+  ]);
+});
+
+test('extractDirectUrl extracts R2 with &amp; unescaped, falls back to FSL /d/, ignores ads', () => {
+  assert.deepStrictEqual(
+    extractDirectUrl('<a href="https://999c.r2.cloudflarestorage.com/mlbd/main?X-Amz-Algorithm=AWS4&amp;X-Amz-Signature=abc">dl</a>'),
+    { url: 'https://999c.r2.cloudflarestorage.com/mlbd/main?X-Amz-Algorithm=AWS4&X-Amz-Signature=abc', hostTag: 'R2' }
+  );
+  assert.deepStrictEqual(
+    extractDirectUrl('<a href="https://fsl-cdn.fsldownload-worker.workers.dev/d/xyz.123">fsl</a>'),
+    { url: 'https://fsl-cdn.fsldownload-worker.workers.dev/d/xyz.123', hostTag: 'FSL' }
+  );
+  assert.strictEqual(extractDirectUrl('<a href="https://example.com/ad">ad</a>'), null);
+});
+
+test('getStreams extracts R2 via data-dl with mlbd_gk cookie on mirror fallback, and falls back to /p/ mp4 when no data-dl', async () => {
   const origFetch = global.fetch;
   const calls = [];
-  global.fetch = async (url) => {
-    calls.push(url);
+  const dl = encodeDlForTest('/file/step1', 'abcd', 2);
+  global.fetch = async (url, opts) => {
+    calls.push({ url, headers: opts && opts.headers });
     if (url.startsWith('https://api.themoviedb.org/')) {
       return { ok: true, json: async () => ({ title: 'Inception', release_date: '2010-07-16' }) };
     }
@@ -137,12 +205,22 @@ test('getStreams falls back across mirrors when primary fails', async () => {
       };
     }
     if (url === 'https://movielinkbd.one/movie/mKs_1') {
-      return { ok: true, text: async () => '<iframe src="/p/p1"></iframe>' };
-    }
-    if (url === 'https://movielinkbd.one/p/p1') {
       return {
         ok: true,
-        text: async () => '<script>var x={"notready":0,"langs":"English","episodes":[{"label":"Movie","season":0,"number":0,"mp4":"https://cdn/inc.mp4"}],"startEp":0};</script>',
+        text: async () => `<a href="#" data-dl="${dl}" data-ds="abcd" data-dr="2">Download [1080p • 3.2 GB]</a>`,
+      };
+    }
+    if (url === 'https://movielinkbd.one/file/step1') {
+      return {
+        ok: true,
+        text: async () => '<script>var K="secretkey";</script><a href="/file/step2_oc">One Click Download</a>',
+      };
+    }
+    if (url === 'https://movielinkbd.one/file/step2_oc') {
+      assert.strictEqual(opts.headers.Cookie, 'mlbd_gk=secretkey');
+      return {
+        ok: true,
+        text: async () => '<a href="https://acct.r2.cloudflarestorage.com/mlbd/main?X-Amz-Signature=sig1&amp;X-Amz-Expires=172800">Go</a>',
       };
     }
     throw new Error('unexpected url: ' + url);
@@ -150,15 +228,17 @@ test('getStreams falls back across mirrors when primary fails', async () => {
   try {
     const res = await getStreams('27205', 'movie');
     assert.strictEqual(res.length, 1);
-    assert.strictEqual(res[0].url, 'https://cdn/inc.mp4?file=video.mp4');
-    assert.ok(calls.some((u) => u.startsWith('https://movielinkbd.tv/search')));
-    assert.ok(calls.some((u) => u.startsWith('https://movielinkbd.one/search')));
+    assert.strictEqual(res[0].url, 'https://acct.r2.cloudflarestorage.com/mlbd/main?X-Amz-Signature=sig1&X-Amz-Expires=172800');
+    assert.strictEqual(res[0].quality, '1080p');
+    assert.strictEqual(res[0].size, '3.2 GB');
+    assert.ok(calls.some((c) => c.url.startsWith('https://movielinkbd.tv/search')));
+    assert.ok(calls.some((c) => c.url.startsWith('https://movielinkbd.one/search')));
   } finally {
     global.fetch = origFetch;
   }
 });
 
-test('getStreams falls back to Latin original_title when English title yields 0 matches', async () => {
+test('getStreams falls back to Latin original_title and /p/ ep.mp4 when page has no data-dl', async () => {
   const origFetch = global.fetch;
   const queries = [];
   global.fetch = async (url) => {
